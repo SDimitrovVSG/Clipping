@@ -103,12 +103,58 @@ public class OllamaContractTests
         Assert.That(properties.TryGetProperty("sourceQuote", out _), Is.False);
         using var prompt = JsonDocument.Parse(chat.GetProperty("messages")[1].GetProperty("content").GetString()!);
         var offered = prompt.RootElement.GetProperty("eligibleRanges")[0];
-        Assert.That(offered.TryGetProperty("openingSpeech", out _), Is.False);
-        Assert.That(offered.TryGetProperty("startSegment", out _), Is.True);
-        Assert.That(offered.TryGetProperty("endSegment", out _), Is.True);
+        Assert.That(prompt.RootElement.GetProperty("rangeColumns").EnumerateArray().Select(c => c.GetString()),
+            Is.EqualTo(new[] { "rangeId", "startSegment", "endSegment", "durationSeconds" }));
+        var expected = ClipRanges.Create(TestData.Transcript, TestData.Settings, 0, TestData.Transcript.Segments.Count - 1)[0];
+        Assert.That(offered.GetArrayLength(), Is.EqualTo(4));
+        Assert.That(offered[0].GetInt32(), Is.EqualTo(expected.RangeId));
+        Assert.That(offered[1].GetInt32(), Is.EqualTo(expected.StartSegment));
+        Assert.That(offered[2].GetInt32(), Is.EqualTo(expected.EndSegment));
+        Assert.That(offered[3].GetDouble(), Is.EqualTo(expected.DurationSeconds));
         Assert.That(prompt.RootElement.GetProperty("segments").GetArrayLength(), Is.EqualTo(TestData.Transcript.Segments.Count));
         Assert.That(result.Candidates.Single().OpeningHook, Is.EqualTo("This is sentence 0."));
         Assert.That(() => ClipCandidateParser.ValidateSaved(result, TestData.Transcript), Throws.Nothing);
+    }
+
+    [Test]
+    public async Task LongTranscriptBudgetsFullChatPayloadAndCoversEverySegment()
+    {
+        var transcript = new Transcript(420.9, "en", "tiny", "word estimates",
+            Enumerable.Range(0, 1403).Select(i => new TranscriptSegment(Math.Round(i * 0.3, 2), Math.Round((i + 1) * 0.3, 2),
+                i % 5 == 4 ? "spoken." : "spoken")).ToArray(), []);
+        var prompts = new List<JsonElement>();
+        using var handler = new Handler(async (request, token) =>
+        {
+            string body;
+            if (request.RequestUri!.AbsolutePath == "/api/tags") body = """{"models":[{"name":"safe"}]}""";
+            else if (request.RequestUri.AbsolutePath == "/api/show") body = "{}";
+            else
+            {
+                var chat = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(token));
+                var text = chat.GetProperty("messages")[1].GetProperty("content").GetString()!;
+                var prompt = JsonSerializer.Deserialize<JsonElement>(text);
+                Assert.That(text.Length + chat.GetProperty("format").GetRawText().Length + 1000, Is.LessThanOrEqualTo(16000));
+                prompts.Add(prompt);
+                var range = prompt.GetProperty("eligibleRanges")[0];
+                var proposal = new Dictionary<string, object?> { ["rangeId"] = range[0].GetInt32(), ["title"] = "Spoken explanation",
+                    ["description"] = "Source speech", ["reason"] = "Complete statement", ["engagementScore"] = 8 };
+                body = JsonSerializer.Serialize(new { done = true, done_reason = "stop", prompt_eval_count = 8000,
+                    message = new { content = TestData.Response(proposal) } });
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        });
+        var service = new OllamaClipSelectionService(Create(handler), Options.Create(new LocalOptions()), NullLogger<OllamaClipSelectionService>.Instance);
+        var result = await service.SelectAsync(new(transcript, "safe", TestData.Settings, (_, _) => { }), CancellationToken.None);
+        Assert.That(prompts.Count, Is.GreaterThan(1));
+        Assert.That(prompts.SelectMany(p => p.GetProperty("segments").EnumerateArray().Select(s => s[0].GetInt32())).Distinct().Order(),
+            Is.EqualTo(Enumerable.Range(0, 1403)));
+        foreach (var (previous, next) in prompts.Zip(prompts.Skip(1)))
+        {
+            var last = previous.GetProperty("segments").EnumerateArray().Last();
+            var first = next.GetProperty("segments")[0];
+            Assert.That(last[2].GetDouble() - first[1].GetDouble(), Is.GreaterThanOrEqualTo(44.7));
+        }
+        Assert.That(() => ClipCandidateParser.ValidateSaved(result, transcript), Throws.Nothing);
     }
 
     private static OllamaClient Create(HttpMessageHandler handler, string address = "http://127.0.0.1:11434") =>

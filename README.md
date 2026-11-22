@@ -89,6 +89,10 @@ and render again. The output remains vertical 1080x1920 (9:16), with landscape f
 centered between black bars above/below instead of cropping its sides. Taller-than-9:16
 footage gets side bars. Center/manual crop remain available; captions still use the
 full vertical canvas. Saved render settings retain the selected framing mode.
+AI analysis windows budget the complete prompt (transcript, compact eligible ranges,
+schema and instruction/retry headroom), not just transcript text. Long transcripts
+are split with the same required temporal overlap; no segments are silently dropped.
+The model token-budget check still rejects potentially truncated analysis.
 The application binds to loopback and rejects non-local hosts/clients and cross-origin requests.
 Do not expose it through a tunnel, reverse proxy, or public interface. Only upload videos
 you own or are authorized to use; no cookies, authentication bypass, or DRM bypass is supported.
@@ -186,7 +190,7 @@ Environment overrides use double underscores, e.g. `$env:Local__FFmpegPath = 'C:
 | `RenderThreads` | FFmpeg H.264 encoding threads, 1-64; default 4, CPU-only |
 | `WhisperLanguage` | `auto` or a whisper.cpp-supported language code, e.g. `en`, `bg` |
 | `OllamaTimeoutSeconds` | Each Ollama request deadline including response reading; default 600 |
-| `SelectionWindowCharacters` | Serialized transcript characters per overlapping analysis window; default 16000 |
+| `SelectionWindowCharacters` | Full prompt character budget per overlapping analysis window, including ranges, schema and instruction/retry headroom; default 16000 |
 | `OllamaContextSize`, `OllamaOutputTokens` | Model context/output token limits; defaults 16384/4096 |
 | `ClipSelection` | Defaults: 3 clips, minimum 15, maximum 60, preferred 30 seconds |
 

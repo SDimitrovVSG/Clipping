@@ -43,6 +43,13 @@ public class SelectionWindowTests
     }
 
     [Test]
+    public void FullPromptOverheadCanFailExplicitlyEvenWhenSegmentFits()
+    {
+        Assert.That(() => SelectionWindows.Create(Words(1), 1000, 65, _ => 1001),
+            Throws.TypeOf<ProcessingException>().With.Message.Contains("full prompt limit"));
+    }
+
+    [Test]
     public void TrulyInsufficientBudgetFailsInsteadOfSilentlyDroppingBoundaryContext() =>
         Assert.That(() => SelectionWindows.Create(Words(429), 1000, 65),
             Throws.TypeOf<ProcessingException>().With.Message.Contains("window is too small"));
