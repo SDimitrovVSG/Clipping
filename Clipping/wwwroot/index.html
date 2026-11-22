@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Shorts Studio</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><span class="badge">LOCAL AI · NO SUBSCRIPTIONS</span><h1>Local Shorts Studio</h1><p>Your videos. Your machine. Your next great short.</p></header>
+    <aside class="notice"><strong>Phase 7 — Quality and reliability</strong><br>The local pipeline now includes automated NUnit tests, bounded saved-video checks and cancellable ZIP preparation. Preview and download ready MP4s at 90% (without captions) or 95% (with captions); no further background stage is pending. YouTube downloading uses the internet; all AI processing stays local.</aside>
+    <section class="panel">
+      <h2>Add your video</h2>
+      <form id="job-form">
+        <label for="youtube-url">YouTube video URL</label>
+        <input id="youtube-url" type="url" placeholder="https://www.youtube.com/watch?v=…" maxlength="2048">
+        <p class="muted">Or upload a local video (choose one source only)</p>
+        <label id="drop-zone" class="drop-zone" for="video-file">Drop a video here or click to browse
+          <input id="video-file" type="file" accept=".mp4,.mov,.mkv,.webm,.avi">
+          <span id="file-info">MP4, MOV, MKV, WebM, AVI</span>
+        </label>
+        <div class="columns">
+          <div><label for="ollama-model">Local Ollama model</label><input id="ollama-model" maxlength="100" placeholder="Configured model" list="ollama-models"><datalist id="ollama-models"></datalist></div>
+          <div><label for="whisper-model">Whisper model</label><select id="whisper-model" required><option value="">Loading configuration…</option></select></div>
+        </div>
+        <div class="columns">
+          <div><label for="clip-count">Number of clips</label><input id="clip-count" type="number" min="1" max="10" step="1" required></div>
+          <div><label for="clip-preferred">Preferred duration (seconds)</label><input id="clip-preferred" type="number" min="5" max="180" step="1" required></div>
+          <div><label for="clip-min">Minimum duration (seconds)</label><input id="clip-min" type="number" min="5" max="180" step="1" required></div>
+          <div><label for="clip-max">Maximum duration (seconds)</label><input id="clip-max" type="number" min="5" max="180" step="1" required></div>
+        </div>
+        <label class="check"><input id="authorized" type="checkbox" required> I own this video or have permission to download and use it.</label>
+        <button id="submit-job" type="submit" disabled>Analyze video</button>
+        <p class="muted">New videos are transcribed and analyzed automatically. Missing/failed Ollama analysis keeps the transcript so you can retry. Review suggestions and choose crop settings before explicitly rendering.</p>
+        <p id="form-error" class="error" role="alert"></p>
+      </form>
+    </section>
+    <section class="panel"><div class="section-heading"><h2>Local dependencies</h2><button id="refresh-system" type="button" class="secondary">Check again</button></div><p id="system-summary" aria-live="polite">Checking local setup…</p><ul id="dependencies"></ul><p class="muted">Executable paths, local server address, model paths, storage, and limits are configured in appsettings.json. Checks are cached for 30 seconds. See README.md for installation.</p></section>
+    <section class="panel"><div class="section-heading"><h2>Saved transcripts</h2><button id="refresh-saved" type="button" class="secondary">Refresh saved</button></div><p class="muted">Restore only the transcript to analyze again, restore saved suggestions to render without Ollama, or restore saved videos to preview/download without re-encoding. Stored settings take precedence. Missing/invalid videos show an error; restore suggestions and render again. For invalid suggestions, use transcript-only restore.</p><p id="saved-error" class="error" role="alert"></p><div id="saved-transcripts"></div></section>
+    <section class="panel"><h2>Your jobs</h2><p id="jobs-error" class="error" role="alert"></p><div id="jobs" aria-live="polite"><p class="muted">No jobs yet.</p></div><p class="muted">Active tracking is in memory. Saved transcripts, candidates and verified videos remain on disk; retained jobs expire after the configured period.</p></section>
+  </main>
+</body>
+</html>

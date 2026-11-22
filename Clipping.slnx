@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Clipping/Clipping.csproj" />
+  <Project Path="tests/Clipping.Tests/Clipping.Tests.csproj" />
+</Solution>

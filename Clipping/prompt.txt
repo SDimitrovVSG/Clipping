@@ -1,0 +1,483 @@
+# Project: Local AI YouTube Shorts Generator
+
+## 1. Project Overview
+
+Build a web application that converts long-form videos into multiple engaging, vertical YouTube Shorts using **completely free, locally running AI models**.
+
+The application must run locally on the user's computer. It must not depend on paid AI APIs, cloud AI services, subscriptions, or external AI providers.
+
+The user should be able to:
+1. Paste a YouTube video URL or upload a local video.
+2. Let the application analyze the video.
+3. Automatically identify interesting moments suitable for short-form content.
+4. Generate multiple vertical clips with dynamic captions.
+5. Preview the generated clips.
+6. Download the clips as MP4 files.
+
+The initial version must be simple, reliable, and focused on generating high-quality clips.
+
+## 2. Mandatory Requirements
+
+- Use **.NET 10 LTS**.
+- Use C# for the backend.
+- Use HTML, CSS, and Vanilla JavaScript for the frontend.
+- Use completely free, locally running AI models.
+- No OpenAI API or other paid AI APIs.
+- No users, authentication, registration, or login.
+- No database of any kind.
+- No Entity Framework Core.
+- No PostgreSQL, SQL Server, or SQLite.
+- No subscriptions, payments, or billing.
+- No cloud AI processing.
+- No unnecessary architectural complexity.
+- The application must work locally on Windows.
+- Do not introduce paid dependencies or services.
+
+## 3. Technology Stack
+
+### Backend
+- .NET 10 ASP.NET Core Web API.
+- C#.
+- BackgroundService for video-processing jobs.
+- Server-Sent Events (SSE) or polling for progress updates.
+- In-memory job tracking.
+- Dependency Injection.
+- Configuration through appsettings.json and environment variables.
+
+### Frontend
+- HTML5.
+- CSS3.
+- Vanilla JavaScript.
+- Fetch API for backend communication.
+- HTML5 video player for previews.
+- Responsive design.
+
+Do not introduce React, Angular, Vue, or other frontend frameworks unless there is a strong technical reason.
+
+### Video Processing
+- FFmpeg for video and audio processing.
+- yt-dlp for downloading supported YouTube videos.
+- CliWrap or safe .NET process execution for running external tools.
+
+### Local AI
+
+The project must use local AI models instead of paid APIs.
+
+**A. Transcription – whisper.cpp**
+
+Use whisper.cpp to:
+- Extract speech from the video.
+- Transcribe speech locally.
+- Generate timestamps for words or segments.
+- Support multiple languages where the selected model allows it.
+- Process long videos by splitting audio into manageable chunks when necessary.
+- Preserve timestamps when combining transcription chunks.
+
+Use a model size configurable through application settings. Allow users to select a smaller or larger model depending on available hardware.
+
+**B. Clip Selection – Ollama**
+
+Use Ollama to run a local language model.
+
+The model must analyze the transcription and identify interesting moments that could work as short-form videos.
+
+Requirements:
+- Allow the user to configure which Ollama model to use.
+- Communicate with Ollama through its local HTTP API.
+- Use structured JSON output, preferably with JSON Schema.
+- Validate every response in C#.
+- Handle invalid JSON, incomplete responses, and model errors.
+- Never require an API key or paid cloud account.
+
+The AI should evaluate potential clips based on:
+- Strong opening hook.
+- Interesting or surprising statements.
+- Emotional impact.
+- Educational or entertaining value.
+- Storytelling potential.
+- Context and completeness.
+- Likelihood of keeping viewers interested.
+
+The AI should return multiple candidate clips with:
+- Start timestamp.
+- End timestamp.
+- Suggested title.
+- Short description.
+- Opening hook.
+- Reason for selection.
+- Engagement score from 1 to 10.
+
+The AI must not invent content that is not present in the transcript.
+
+**C. AI Architecture**
+
+Create interchangeable interfaces:
+
+- `ITranscriptionService`
+- `IClipSelectionService`
+
+Implement:
+- `WhisperCppTranscriptionService`
+- `OllamaClipSelectionService`
+
+Keep AI implementation details separate from business logic.
+
+All AI models must run locally. Do not add cloud providers as fallback options.
+
+## 4. Application Workflow
+
+### Step 1 – Input Video
+
+The user can:
+- Paste a YouTube URL.
+- Upload a local video file.
+
+Validate the URL and uploaded file before processing.
+
+Only process videos the user owns or is authorized to download and use. Do not bypass DRM, authentication, or platform access restrictions.
+
+### Step 2 – Audio Extraction
+
+Use FFmpeg to extract audio from the source video.
+
+Requirements:
+- Convert audio into a format supported by whisper.cpp.
+- Optimize audio for transcription.
+- Store temporary audio files in a job-specific directory.
+
+### Step 3 – Transcription
+
+Run whisper.cpp locally.
+
+Requirements:
+- Generate transcription with timestamps.
+- Prefer word-level timestamps where supported.
+- Preserve accurate timing.
+- Handle long videos.
+- Save transcription temporarily in JSON format.
+
+### Step 4 – AI Clip Selection
+
+Send the transcription to the configured Ollama model.
+
+The AI should:
+- Identify the best moments.
+- Return multiple independent clip suggestions.
+- Avoid selecting clips that start or end in the middle of an important sentence.
+- Prefer clips with a strong beginning and satisfying ending.
+- Keep clips within configurable minimum and maximum durations.
+
+Use JSON Schema and validate the returned data.
+
+### Step 5 – Video Clip Generation
+
+Use FFmpeg to:
+- Extract the selected video segments.
+- Convert them into vertical 9:16 format.
+- Scale output to 1080x1920.
+- Use H.264 video and AAC audio.
+- Generate MP4 files.
+
+Implement configurable cropping strategies:
+- Center crop.
+- Manual crop positioning.
+
+Keep the architecture extensible for future face detection and automatic speaker tracking.
+
+### Step 6 – Dynamic Captions
+
+Generate attractive animated captions.
+
+Requirements:
+- Use transcription timestamps.
+- Generate ASS subtitle files.
+- Highlight the currently spoken word.
+- Use bold, readable typography.
+- White text with black outline or shadow.
+- Highlight the active word in yellow.
+- Display approximately 2–5 words at a time.
+- Keep captions inside the safe area.
+- Synchronize captions with speech as accurately as possible.
+
+Allow basic caption customization:
+- Font size.
+- Font family.
+- Text color.
+- Highlight color.
+- Caption position.
+
+### Step 7 – Results
+
+Display all generated clips.
+
+Each clip should have:
+- Video preview.
+- Suggested title.
+- Duration.
+- AI engagement score.
+- Download MP4 button.
+
+Allow the user to download individual clips.
+
+Also provide an option to download all generated clips together as a ZIP file.
+
+## 5. Frontend Requirements
+
+Create a clean, modern, responsive interface.
+
+### Main Page
+
+Include:
+- YouTube URL input.
+- Video upload area with drag and drop.
+- Generate Shorts button.
+- AI model configuration.
+- Transcription model configuration.
+- Video processing status.
+
+### Processing Page
+
+Display:
+- Current processing step.
+- Progress indicator.
+- Current operation.
+- Error messages if something fails.
+
+Example processing steps:
+1. Downloading or uploading video.
+2. Extracting audio.
+3. Transcribing audio.
+4. Analyzing potential clips.
+5. Generating video clips.
+6. Adding captions.
+7. Completed.
+
+### Results Page
+
+Display generated clips in a clean grid.
+
+Each card should include:
+- Video preview.
+- Title.
+- Duration.
+- Engagement score.
+- Download button.
+
+### Settings
+
+Allow the user to configure:
+- Ollama model name.
+- Ollama local server address.
+- Whisper model size.
+- FFmpeg executable path.
+- yt-dlp executable path.
+- Output directory.
+- Default clip duration.
+- Number of clips to generate.
+- Caption appearance.
+
+Validate that the required local tools and models are installed and available.
+
+## 6. Processing Architecture
+
+Use an in-memory job system.
+
+Each processing job should have:
+- Unique job ID.
+- Current status.
+- Progress percentage.
+- Current processing step.
+- Error details.
+- Generated clip paths.
+
+Use BackgroundService to process jobs without blocking HTTP requests.
+
+Provide endpoints similar to:
+
+- `POST /api/jobs` – Create a processing job.
+- `GET /api/jobs/{id}` – Get job status.
+- `GET /api/jobs/{id}/events` – Receive progress updates.
+- `GET /api/jobs/{id}/clips` – Get generated clips.
+- `GET /api/jobs/{id}/clips/{clipId}/download` – Download a clip.
+- `GET /api/jobs/{id}/download-all` – Download all clips as ZIP.
+- `GET /api/system/status` – Check local dependencies and AI availability.
+
+Do not introduce a database. Job information can remain in memory, and generated files should be stored on disk.
+
+Document that active job tracking is lost if the application restarts.
+
+## 7. Local AI and Dependency Management
+
+The application should make local AI setup as straightforward as possible.
+
+On startup, check:
+- Is FFmpeg installed?
+- Is yt-dlp available?
+- Is whisper.cpp available?
+- Are the required Whisper model files present?
+- Is Ollama running?
+- Is the configured Ollama model available?
+
+Provide clear error messages and installation instructions when something is missing.
+
+Do not silently download large AI models without the user's knowledge.
+
+Provide instructions for downloading models and configuring their paths.
+
+Use configurable model names instead of hardcoding a specific model.
+
+The application should work with smaller models on less powerful computers and allow larger models when hardware permits.
+
+## 8. Security and Reliability
+
+Implement:
+- File type and file size validation.
+- Safe temporary file handling.
+- Unique directories for processing jobs.
+- Cleanup of temporary files.
+- Protection against path traversal.
+- Safe process execution without shell command injection.
+- URL validation and SSRF protections.
+- Proper cancellation handling.
+- Logging and useful error messages.
+- Timeouts for external processes.
+
+Never expose local file paths or unrestricted filesystem access through public API endpoints.
+
+## 9. Testing
+
+Use NUnit for unit tests.
+
+Test:
+- Clip selection response parsing.
+- JSON Schema validation.
+- Timestamp validation.
+- Clip duration validation.
+- Job state transitions.
+- File validation.
+- FFmpeg command construction.
+- Error handling.
+
+Keep business logic testable without requiring actual AI models for every test.
+
+## 10. Project Structure
+
+Use a clean, maintainable structure without overengineering.
+
+Suggested structure:
+
+```text
+LocalShortsGenerator/
+│
+├── LocalShortsGenerator.sln
+│
+├── src/
+│   ├── LocalShortsGenerator.Api/
+│   │   ├── Endpoints/
+│   │   ├── BackgroundServices/
+│   │   ├── Middleware/
+│   │   └── Program.cs
+│   │
+│   ├── LocalShortsGenerator.Core/
+│   │   ├── Interfaces/
+│   │   ├── Models/
+│   │   ├── Services/
+│   │   └── Validation/
+│   │
+│   ├── LocalShortsGenerator.Infrastructure/
+│   │   ├── AI/
+│   │   ├── Video/
+│   │   ├── Audio/
+│   │   ├── Storage/
+│   │   └── Configuration/
+│   │
+│   └── LocalShortsGenerator.Web/
+│       ├── index.html
+│       ├── css/
+│       └── js/
+│
+├── tests/
+│   └── LocalShortsGenerator.Tests/
+│
+├── tools/
+├── models/
+├── output/
+├── temp/
+├── README.md
+└── appsettings.json
+```
+
+Adjust the structure if a simpler organization is more appropriate.
+
+## 11. Development Approach
+
+Build the project incrementally.
+
+Do not attempt to implement everything at once.
+
+### Phase 1 – Foundation
+- Create the .NET 10 solution.
+- Configure the ASP.NET Core API.
+- Create the frontend.
+- Implement video upload.
+- Implement in-memory job tracking.
+- Add system dependency checks.
+
+### Phase 2 – Local Transcription
+- Integrate whisper.cpp.
+- Extract audio with FFmpeg.
+- Generate transcription with timestamps.
+- Test short and long videos.
+
+### Phase 3 – Local AI Clip Selection
+- Integrate Ollama.
+- Implement structured JSON responses.
+- Validate clip suggestions.
+- Generate multiple candidate clips.
+
+### Phase 4 – Video Generation
+- Implement video trimming.
+- Implement vertical 9:16 conversion.
+- Generate MP4 files.
+- Implement cropping configuration.
+
+### Phase 5 – Captions
+- Generate ASS subtitles.
+- Implement word highlighting.
+- Burn captions into videos.
+- Improve caption styling.
+
+### Phase 6 – Frontend and Downloads
+- Implement live progress.
+- Display generated clips.
+- Add video previews.
+- Implement individual and ZIP downloads.
+
+### Phase 7 – Quality and Optimization
+- Improve error handling.
+- Add cancellation.
+- Improve processing performance.
+- Add tests.
+- Update documentation.
+
+## 12. Important Instructions for the AI Developer
+
+Before writing code:
+1. Review the requirements.
+2. Propose the architecture.
+3. Explain the local AI dependencies and installation process.
+4. Identify potential hardware limitations.
+5. Break the implementation into manageable tasks.
+
+Then start with Phase 1 only.
+
+After each phase:
+- Explain what was implemented.
+- List the files created or modified.
+- Explain how to run and test it.
+- Identify any remaining issues.
+- Wait for confirmation before moving to the next phase.
+
+Prioritize working functionality, maintainable C# code, reliability, and a good user experience.
+
+**Final objective:** A fully local, zero-AI-subscription-cost application that turns videos into downloadable, captioned, vertical short-form clips.
