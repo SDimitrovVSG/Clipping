@@ -16,6 +16,8 @@ public static class VideoCommands
             + $"crop=1080:1920:trunc((iw-ow)*{Number(x)}/2)*2:trunc((ih-oh)*{Number(y)}/2)*2,setsar=1,fps=30";
     }
     public static string[] Render(string source, string output, ClipCandidate clip, VideoRenderSettings settings, int threads, string? subtitleName = null) =>
+        Render(source, output, VideoClipRange.FromCandidate(clip), settings, threads, subtitleName);
+    public static string[] Render(string source, string output, VideoClipRange clip, VideoRenderSettings settings, int threads, string? subtitleName = null) =>
         ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", Number(clip.StartSeconds), "-protocol_whitelist", "file,pipe",
          "-i", source, "-t", Number(clip.DurationSeconds), "-map", "0:V:0", "-map", "0:a:0", "-sn", "-dn",
          "-vf", CropFilter(settings) + (subtitleName is null ? "" : ",ass=filename=" + SafeSubtitleName(subtitleName)), "-af", "aresample=48000:async=1:first_pts=0,apad", "-c:v", "libx264", "-preset", "veryfast",

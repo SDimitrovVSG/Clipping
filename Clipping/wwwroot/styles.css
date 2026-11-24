@@ -36,6 +36,10 @@ button:disabled { opacity: .5; cursor: wait; }
 .transcript p { margin: 6px 0; font-size: .9rem; }
 summary { cursor: pointer; padding: 12px 0; color: #b9c1ff; }
 a { color: #b9c1ff; }
+.page-nav { display: flex; flex-wrap: wrap; gap: 20px; margin-bottom: 24px; }
+.page-nav [aria-current=page] { font-weight: 750; color: #fff; }
+.manual-range { border: 1px solid #505771; border-radius: 8px; margin: 16px 0; min-width: 0; }
+#saved-manual button { margin: 12px 10px 0 0; }
 .candidate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 16px 0; }
 .candidate { border: 1px solid #505771; border-radius: 12px; padding: 16px; overflow-wrap: anywhere; }
 .candidate h4 { margin: 0; }

@@ -174,6 +174,128 @@ public class ApiReliabilityTests
         Assert.That(remoteResponse.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
     }
 
+    [Test]
+    public async Task ManualUploadQueuesWithoutModelsAndAiJobCannotUseManualEndpoint()
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent("true"), "authorized");
+        form.Add(new StringContent("not-configured"), "whisperModel");
+        form.Add(new StringContent("not-configured"), "ollamaModel");
+        form.Add(new ByteArrayContent([0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]), "video", "test.mp4");
+        using var response = await client.PostAsync("/api/manual-jobs", form);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        var snapshot = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(snapshot.GetProperty("isManual").GetBoolean(), Is.True);
+        Assert.That(snapshot.GetProperty("whisperModel").GetString(), Is.Empty);
+        Assert.That(snapshot.GetProperty("ollamaModel").GetString(), Is.Empty);
+        Assert.That(application.Runner.Calls, Is.Empty);
+        var id = snapshot.GetProperty("id").GetGuid();
+        Assert.That(File.Exists(Path.Combine(application.Root, id.ToString("N"), "source.mp4")), Is.True);
+        using var missingTranscript = await client.GetAsync($"/api/jobs/{id}/transcript");
+        Assert.That(missingTranscript.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        var ai = await CreateSavedAsync();
+        using var wrongMode = await client.PostAsJsonAsync($"/api/manual-jobs/{ai.Id}/render", new ManualRenderInput([new("0", "10")], new()));
+        Assert.That(wrongMode.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ManualYouTubeInputUsesExistingAuthorizationAndUrlValidation(bool authorized)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(authorized ? "true" : "false"), "authorized");
+        form.Add(new StringContent("https://youtu.be/ZrtuF9Gx9Bk"), "youtubeUrl");
+        using var response = await client.PostAsync("/api/manual-jobs", form);
+        Assert.That(response.StatusCode, Is.EqualTo(authorized ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest));
+        if (authorized)
+        {
+            var snapshot = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var job = application.Services.GetRequiredService<JobStore>().Find(snapshot.GetProperty("id").GetGuid())!;
+            Assert.That(job.YouTubeUrl, Is.EqualTo("https://www.youtube.com/watch?v=ZrtuF9Gx9Bk"));
+            Assert.That(job.IsManual, Is.True);
+        }
+        Assert.That(application.Runner.Calls, Is.Empty);
+    }
+
+    [TestCase("20", "10")]
+    [TestCase("0", "121")]
+    [TestCase("1:60", "2:00")]
+    public async Task InvalidManualRangesReturn400AndKeepPreparedSource(string start, string end)
+    {
+        var fixture = await CreateManualAsync();
+        using var restored = await client.PostAsJsonAsync($"/api/saved-manual/{fixture.Id}/restore", new ManualRestoreInput());
+        Assert.That(restored.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        using var response = await client.PostAsJsonAsync($"/api/manual-jobs/{fixture.Id}/render", new ManualRenderInput([new(start, end)], new(CropStrategy.Fit)));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        var job = application.Services.GetRequiredService<JobStore>().Find(fixture.Id)!;
+        Assert.That(job.Snapshot().Status, Is.EqualTo(JobStatus.ReadyForVideoGeneration));
+        Assert.That(job.GetManualPlan()!.Clips[0].StartSeconds, Is.EqualTo(45));
+        Assert.That(application.Runner.Calls, Is.Empty);
+    }
+
+    [TestCase(CropStrategy.Center)]
+    [TestCase(CropStrategy.Fit)]
+    public async Task ManualSavedRestoreDownloadZipAndRerenderNeedNoTranscript(CropStrategy strategy)
+    {
+        var fixture = await CreateManualAsync(strategy);
+        using var saved = await client.GetAsync("/api/saved-manual");
+        Assert.That(await saved.Content.ReadAsStringAsync(), Does.Contain(fixture.Id.ToString()));
+        using var restore = await client.PostAsJsonAsync($"/api/saved-manual/{fixture.Id}/restore", new ManualRestoreInput(true));
+        Assert.That(restore.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        var snapshot = await restore.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(snapshot.GetProperty("isManual").GetBoolean(), Is.True);
+        Assert.That(snapshot.GetProperty("segmentCount").GetInt32(), Is.Zero);
+        Assert.That(snapshot.GetProperty("renderSettings").GetProperty("strategy").GetString(), Is.EqualTo(strategy.ToString()));
+        using var download = await client.GetAsync($"/api/jobs/{fixture.Id}/clips/{fixture.ClipId}/download?generation={fixture.Generation}");
+        Assert.That(await download.Content.ReadAsByteArrayAsync(), Is.EqualTo(fixture.Bytes));
+        using var zipResponse = await client.GetAsync($"/api/jobs/{fixture.Id}/download-all?generation={fixture.Generation}");
+        using var zip = new ZipArchive(new MemoryStream(await zipResponse.Content.ReadAsByteArrayAsync()), ZipArchiveMode.Read);
+        Assert.That(zip.Entries, Has.Count.EqualTo(1));
+        using var entry = zip.Entries[0].Open(); using var bytes = new MemoryStream(); await entry.CopyToAsync(bytes);
+        Assert.That(bytes.ToArray(), Is.EqualTo(fixture.Bytes));
+        using var render = await client.PostAsJsonAsync($"/api/manual-jobs/{fixture.Id}/render",
+            new ManualRenderInput([new("0:45", "1:25"), new("1:30", "1:50")], new(strategy)));
+        Assert.That(render.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        var job = application.Services.GetRequiredService<JobStore>().Find(fixture.Id)!;
+        Assert.That(job.GetManualPlan()!.Clips.Select(c => c.DurationSeconds), Is.EqualTo(new[] { 40, 20 }));
+        Assert.That(job.GetRender(), Is.Null);
+        Assert.That(application.Runner.Calls.Select(c => c.Operation), Is.EqualTo(new[] { "Saved MP4 verification (ffprobe)" }));
+        Assert.That(File.Exists(Path.Combine(application.Root, fixture.Id.ToString("N"), "transcript.json")), Is.False);
+    }
+
+    [Test]
+    public async Task ManualCaptionsAndMissingSavedMp4FailExplicitly()
+    {
+        var fixture = await CreateManualAsync();
+        await File.WriteAllBytesAsync(fixture.VideoPath, [1]);
+        using var invalidRestore = await client.PostAsJsonAsync($"/api/saved-manual/{fixture.Id}/restore", new ManualRestoreInput(true));
+        Assert.That(invalidRestore.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(application.Services.GetRequiredService<JobStore>().Find(fixture.Id), Is.Null);
+        using var source = await client.PostAsJsonAsync($"/api/saved-manual/{fixture.Id}/restore", new ManualRestoreInput());
+        Assert.That(source.StatusCode, Is.EqualTo(HttpStatusCode.Accepted));
+        using var captions = await client.PostAsJsonAsync($"/api/manual-jobs/{fixture.Id}/render",
+            new ManualRenderInput([new("0", "10")], new(Captions: new(true))));
+        Assert.That(captions.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    private async Task<SavedFixture> CreateManualAsync(CropStrategy strategy = CropStrategy.Fit)
+    {
+        var id = Guid.NewGuid(); var generation = Guid.NewGuid();
+        var plan = ManualClipPlan.Create(120, [new("0:45", "1:25")], 14400);
+        var clip = plan.Clips[0];
+        var storage = application.Services.GetRequiredService<JobStorage>();
+        var directory = storage.DirectoryFor(id);
+        await File.WriteAllBytesAsync(Path.Combine(directory, "source.mkv"), [0x1a, 0x45, 0xdf, 0xa3]);
+        await storage.SaveJsonAsync(id, "manual.json", plan, CancellationToken.None);
+        var batch = Path.Combine(directory, "renders", generation.ToString("N")); Directory.CreateDirectory(batch);
+        var video = Path.Combine(batch, clip.Id.ToString("N") + ".mp4");
+        byte[] bytes = [1, 2, 3, 4]; await File.WriteAllBytesAsync(video, bytes);
+        await storage.SaveJsonAsync(id, "renders.json", new VideoRenderResult(generation, new(strategy),
+            [new(clip.Id, "Manual clip 1", 45, 85, 40, 0, bytes.Length)]), CancellationToken.None);
+        application.Runner.Metadata = TestData.OutputMetadata(40);
+        return new(id, generation, clip.Id, video, bytes);
+    }
+
     private async Task<SavedFixture> CreateSavedAsync(CropStrategy strategy = CropStrategy.Center)
     {
         var id = Guid.NewGuid();

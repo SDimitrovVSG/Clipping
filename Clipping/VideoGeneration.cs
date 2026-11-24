@@ -22,6 +22,8 @@ public interface IVideoGenerationService
 {
     Task<VideoRenderResult> RenderAsync(string source, string outputDirectory, ClipSelectionResult selection,
         VideoRenderSettings settings, Action<int, int> progress, CancellationToken token, Transcript? transcript = null);
+    Task<VideoRenderResult> RenderManualAsync(string source, string outputDirectory, ManualClipPlan plan,
+        VideoRenderSettings settings, Action<int, int> progress, CancellationToken token);
 }
 
 public sealed class FFmpegVideoGenerationService(IProcessRunner runner, VideoService video, IOptions<LocalOptions> options)
@@ -29,23 +31,40 @@ public sealed class FFmpegVideoGenerationService(IProcessRunner runner, VideoSer
 {
     public async Task<VideoRenderResult> RenderAsync(string source, string outputDirectory, ClipSelectionResult selection,
         VideoRenderSettings settings, Action<int, int> progress, CancellationToken token, Transcript? transcript = null)
+        => await RenderCoreAsync(source, outputDirectory, selection.Candidates.Select(VideoClipRange.FromCandidate).ToArray(),
+            settings, progress, token, selection, transcript);
+
+    public async Task<VideoRenderResult> RenderManualAsync(string source, string outputDirectory, ManualClipPlan plan,
+        VideoRenderSettings settings, Action<int, int> progress, CancellationToken token)
+    {
+        plan.Validate(options.Value.MaxVideoDurationSeconds);
+        if (plan.Clips.Count == 0 || settings.Captions?.Enabled == true || settings.Strategy is not (CropStrategy.Center or CropStrategy.Fit))
+            throw new ProcessingException("Manual clips require 1-10 ranges and Fill or Fit framing, without transcript captions.");
+        return await RenderCoreAsync(source, outputDirectory, VideoClipRange.FromManual(plan), settings, progress, token);
+    }
+
+    private async Task<VideoRenderResult> RenderCoreAsync(string source, string outputDirectory, IReadOnlyList<VideoClipRange> ranges,
+        VideoRenderSettings settings, Action<int, int> progress, CancellationToken token,
+        ClipSelectionResult? selection = null, Transcript? transcript = null)
     {
         if (!settings.IsValid) throw new ProcessingException("Invalid framing settings. Choose center/manual crop or fit, and positions from 0 to 1.");
         var sourceDuration = await video.ProbeAsync(source, token);
-        if (selection.Candidates.Count == 0 || selection.Candidates.Any(c => c.StartSeconds < 0 || c.EndSeconds > sourceDuration
+        if (ranges.Count == 0 || ranges.Any(c => c.StartSeconds < 0 || c.EndSeconds > sourceDuration
             || !double.IsFinite(c.StartSeconds) || !double.IsFinite(c.EndSeconds) || c.EndSeconds <= c.StartSeconds))
             throw new ProcessingException("Clip ranges are outside the current source video. Restore or analyze the correct source.");
         var clips = new List<RenderedClip>();
         var warnings = new HashSet<string>(StringComparer.Ordinal);
-        progress(0, selection.Candidates.Count);
-        foreach (var candidate in selection.Candidates)
+        progress(0, ranges.Count);
+        foreach (var candidate in ranges)
         {
             token.ThrowIfCancellationRequested();
             var target = Path.Combine(outputDirectory, candidate.Id.ToString("N") + ".mp4");
             string? subtitleName = null;
             if (settings.Captions?.Enabled == true)
             {
-                var document = AssCaptions.Create(transcript ?? throw new ProcessingException("Transcript is required for caption rendering."), candidate, settings.Captions);
+                var speech = selection?.Candidates.Single(c => c.Id == candidate.Id)
+                    ?? throw new ProcessingException("Transcript candidates are required for caption rendering.");
+                var document = AssCaptions.Create(transcript ?? throw new ProcessingException("Transcript is required for caption rendering."), speech, settings.Captions);
                 subtitleName = candidate.Id.ToString("N") + ".ass";
                 await File.WriteAllTextAsync(Path.Combine(outputDirectory, subtitleName), document.Ass, new System.Text.UTF8Encoding(false), token);
                 foreach (var warning in document.Warnings) warnings.Add(warning);
@@ -59,7 +78,7 @@ public sealed class FFmpegVideoGenerationService(IProcessRunner runner, VideoSer
             ValidateOutput(json, candidate.DurationSeconds);
             clips.Add(new(candidate.Id, candidate.Title, candidate.StartSeconds, candidate.EndSeconds, candidate.DurationSeconds,
                 candidate.EngagementScore, new FileInfo(target).Length));
-            progress(clips.Count, selection.Candidates.Count);
+            progress(clips.Count, ranges.Count);
         }
         return new(Guid.NewGuid(), settings, clips, warnings.ToArray());
     }

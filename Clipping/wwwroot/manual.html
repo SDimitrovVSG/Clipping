@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manual clips - Local Shorts Studio</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="shared.js" defer></script>
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><span class="badge">LOCAL VIDEO EDITING - NO AI REQUIRED</span><h1>Manual clips</h1><p>Your exact timestamps. Your choice of framing.</p></header>
+    <nav class="page-nav" aria-label="Clipping mode"><a href="index.html">AI clips</a><a href="manual.html" aria-current="page">Manual clips (no AI)</a></nav>
+    <aside class="notice">Upload a video or provide an authorized public YouTube URL. After preparation, choose 1-10 clips and enter their exact start/end times. No transcript, Whisper or Ollama is used. Each clip can be 1-180 seconds long. Overlapping ranges are allowed.</aside>
+    <section class="panel">
+      <h2>1. Add your video</h2>
+      <form id="manual-source">
+        <label for="youtube-url">YouTube video URL</label>
+        <input id="youtube-url" type="url" maxlength="2048" placeholder="https://www.youtube.com/watch?v=...">
+        <p class="muted">Or upload a local video. Choose one source only. The video must include an audio track.</p>
+        <label class="drop-zone" id="drop-zone" for="video-file">Drop a video here or click to browse
+          <input id="video-file" type="file" accept=".mp4,.mov,.mkv,.webm,.avi">
+          <span id="file-info">MP4, MOV, MKV, WebM, AVI</span>
+        </label>
+        <label class="check"><input id="authorized" type="checkbox" required> I own this video or have permission to download and use it.</label>
+        <button id="prepare" type="submit">Prepare video</button>
+        <p id="form-error" class="error" role="alert"></p>
+      </form>
+      <p class="muted" id="system-summary" aria-live="polite">Checking video tools...</p>
+      <button id="refresh-system" class="secondary" type="button">Check video tools</button>
+    </section>
+    <section class="panel"><h2>2. Set ranges and render</h2><p class="muted">Times accept seconds, M:SS or H:MM:SS, with optional decimal seconds. Example: 0:45 to 1:25, then 2:20 to 2:50. Framing applies to all clips in a batch.</p><p id="jobs-error" class="error" role="alert"></p><div id="jobs" aria-live="polite"></div></section>
+    <section class="panel"><div class="section-heading"><h2>Saved manual videos</h2><button id="refresh-saved" type="button" class="secondary">Refresh saved</button></div><p class="muted">Restore the source and ranges to edit again, or restore verified MP4s for playback/download. No AI is required. Saved files are private on this PC, not in GitHub.</p><p id="saved-error" class="error" role="alert"></p><div id="saved-manual"></div></section>
+    <p class="muted">Keep the app running during preparation, rendering and downloads. Tracked jobs expire after the configured retention period. Cancel/discard before preparation finishes deletes the incomplete job; rendered batches remain until retention cleanup. YouTube access restrictions are not bypassed.</p>
+  </main>
+</body>
+</html>

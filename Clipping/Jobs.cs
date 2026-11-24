@@ -9,7 +9,7 @@ public sealed record JobSnapshot(Guid Id, string SourceName, JobStatus Status, i
     string Step, string? Error, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     string OllamaModel, string WhisperModel, double? DurationSeconds = null, int SegmentCount = 0,
     int CandidateCount = 0, ClipSelectionSettings? SelectionSettings = null, int RenderedClipCount = 0,
-    VideoRenderSettings? RenderSettings = null);
+    VideoRenderSettings? RenderSettings = null, bool IsManual = false);
 
 public sealed class VideoJob
 {
@@ -22,6 +22,32 @@ public sealed class VideoJob
     private Transcript? transcript;
     private ClipSelectionResult? selection;
     private VideoRenderResult? render;
+    private ManualClipPlan? manualPlan;
+    public bool IsManual => Snapshot().IsManual;
+    public ManualClipPlan? GetManualPlan() { lock (gate) return manualPlan; }
+    public bool CompleteManual(ManualClipPlan plan)
+    {
+        lock (gate)
+        {
+            if (!snapshot.IsManual || snapshot.Status is not (JobStatus.Preparing or JobStatus.Downloading or JobStatus.Uploading)) return false;
+            manualPlan = plan;
+            snapshot = snapshot with { Status = JobStatus.ReadyForVideoGeneration, DurationSeconds = plan.DurationSeconds,
+                Progress = 70, Step = "Video ready. Enter exact clip times and choose framing; no AI or transcript is used.", UpdatedAt = DateTimeOffset.UtcNow };
+            return true;
+        }
+    }
+    public bool QueueManualRender(ManualClipPlan plan, VideoRenderSettings settings)
+    {
+        lock (gate)
+        {
+            if (!snapshot.IsManual || processing || manualPlan is null || plan.DurationSeconds != manualPlan.DurationSeconds
+                || plan.Clips.Count is < 1 or > 10 || settings.Captions?.Enabled == true
+                || settings.Strategy is not (CropStrategy.Center or CropStrategy.Fit)
+                || !settings.IsValid || snapshot.Status is not (JobStatus.ReadyForVideoGeneration or JobStatus.ReadyForCaptions or JobStatus.ReadyForExport)) return false;
+            manualPlan = plan;
+            return QueueRender(settings);
+        }
+    }
     private bool processing;
     public bool IsProcessing { get { lock (gate) return processing; } }
     public void SetProcessing(bool value) { lock (gate) processing = value; }
@@ -63,7 +89,9 @@ public sealed class VideoJob
     {
         lock (gate)
         {
-            if (!settings.IsValid || processing || snapshot.Status is not (JobStatus.ReadyForVideoGeneration or JobStatus.ReadyForCaptions or JobStatus.ReadyForExport) || selection is null) return false;
+            if (!settings.IsValid || processing || snapshot.Status is not (JobStatus.ReadyForVideoGeneration or JobStatus.ReadyForCaptions or JobStatus.ReadyForExport)
+                || (snapshot.IsManual ? manualPlan?.Clips.Count is not > 0 || settings.Captions?.Enabled == true
+                    || settings.Strategy is not (CropStrategy.Center or CropStrategy.Fit) : selection is null)) return false;
             render = null;
             snapshot = snapshot with { Status = JobStatus.QueuedForRendering, Progress = 70, Step = "Queued for vertical video rendering",
                 Error = null, RenderSettings = settings, RenderedClipCount = 0, UpdatedAt = DateTimeOffset.UtcNow };
@@ -74,7 +102,7 @@ public sealed class VideoJob
     {
         lock (gate)
         {
-            if (snapshot.Status != JobStatus.QueuedForRendering || selection is null) return false;
+            if (snapshot.Status != JobStatus.QueuedForRendering || (snapshot.IsManual ? manualPlan?.Clips.Count is not > 0 : selection is null)) return false;
             snapshot = snapshot with { Status = JobStatus.RenderingVideos,
                 Step = snapshot.RenderSettings?.Captions?.Enabled == true ? "Rendering vertical MP4s and word-highlighted captions with FFmpeg" : "Rendering vertical MP4 clips with FFmpeg",
                 UpdatedAt = DateTimeOffset.UtcNow };
@@ -96,7 +124,7 @@ public sealed class VideoJob
         {
             if (snapshot.Status is not (JobStatus.RenderingVideos or JobStatus.QueuedForRendering)) return false;
             snapshot = snapshot with { Status = JobStatus.ReadyForVideoGeneration, Progress = 70, Error = error,
-                Step = "Suggestions retained. Fix rendering setup/settings and retry.", UpdatedAt = DateTimeOffset.UtcNow };
+                Step = snapshot.IsManual ? "Manual ranges retained. Fix settings and retry rendering." : "Suggestions retained. Fix rendering setup/settings and retry.", UpdatedAt = DateTimeOffset.UtcNow };
             return true;
         }
     }
@@ -194,12 +222,12 @@ public sealed class VideoJob
                 Step = $"Transcribing audio chunk {Math.Min(completed + 1, total)} of {total}", UpdatedAt = DateTimeOffset.UtcNow };
         }
     }
-    public VideoJob(Guid id, string source, string? url, string ollama, string whisper, ClipSelectionSettings? selectionSettings = null)
+    public VideoJob(Guid id, string source, string? url, string ollama, string whisper, ClipSelectionSettings? selectionSettings = null, bool isManual = false)
     {
         YouTubeUrl = url;
         var now = DateTimeOffset.UtcNow;
         snapshot = new(id, source, JobStatus.Uploading, 0, "Receiving input", null, now, now, ollama, whisper,
-            SelectionSettings: selectionSettings ?? new(3, 15, 60, 30));
+            SelectionSettings: selectionSettings ?? new(3, 15, 60, 30), IsManual: isManual);
     }
     public JobSnapshot Snapshot() { lock (gate) return snapshot; }
     public bool Transition(JobStatus next, int progress, string step, string? error = null)
@@ -239,17 +267,29 @@ public sealed class JobStore(IOptions<LocalOptions> options)
     private readonly Channel<VideoJob> queue = Channel.CreateBounded<VideoJob>(new BoundedChannelOptions(16)
     { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     public ChannelReader<VideoJob> Reader => queue.Reader;
-    public VideoJob? Create(string source, string? url, string ollama, string whisper, ClipSelectionSettings? selectionSettings = null)
+    public VideoJob? Create(string source, string? url, string ollama, string whisper, ClipSelectionSettings? selectionSettings = null, bool isManual = false)
     {
         lock (gate)
         {
             if (jobs.Count >= options.Value.MaxJobs) return null;
-            var job = new VideoJob(Guid.NewGuid(), source, url, ollama, whisper, selectionSettings ?? options.Value.ClipSelection);
+            var job = new VideoJob(Guid.NewGuid(), source, url, ollama, whisper, selectionSettings ?? options.Value.ClipSelection, isManual);
             jobs.Add(job.Id, job);
             return job;
         }
     }
     public VideoJob? Find(Guid id) { lock (gate) return jobs.GetValueOrDefault(id); }
+    public VideoJob? RestoreManual(Guid id, ManualClipPlan plan, string source, VideoRenderResult? render)
+    {
+        lock (gate)
+        {
+            if (jobs.ContainsKey(id) || jobs.Count >= options.Value.MaxJobs) return null;
+            var job = new VideoJob(id, "Restored manual video", null, "", "", isManual: true) { SourcePath = source };
+            job.CompleteManual(plan);
+            if (render is not null) job.RestoreRender(render);
+            jobs.Add(id, job);
+            return job;
+        }
+    }
     public JobSnapshot[] List() { lock (gate) return jobs.Values.Select(j => j.Snapshot()).OrderByDescending(j => j.CreatedAt).ToArray(); }
     public bool Enqueue(VideoJob job) => queue.Writer.TryWrite(job);
     public VideoJob? Restore(Guid id, Transcript transcript, string sourcePath, string ollama, ClipSelectionSettings settings, ClipSelectionResult? selection = null, VideoRenderResult? render = null)

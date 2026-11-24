@@ -60,7 +60,13 @@ public static class FoundationEndpoints
                     statusCode: ex is ProcessingException or FileNotFoundException or DirectoryNotFoundException ? 410 : 500);
             }
         });
-        app.MapPost("/api/jobs", CreateAsync);
+        app.MapPost("/api/jobs", (HttpRequest request, JobStore jobs, JobStorage storage,
+            IOptions<LocalOptions> settings, ILoggerFactory loggers, CancellationToken token) =>
+            CreateAsync(request, jobs, storage, settings, loggers, token));
+        app.MapPost("/api/manual-jobs", (HttpRequest request, JobStore jobs, JobStorage storage,
+            IOptions<LocalOptions> settings, ILoggerFactory loggers, CancellationToken token) =>
+            CreateAsync(request, jobs, storage, settings, loggers, token, true));
+        app.MapManualEndpoints();
         app.MapPost("/api/jobs/{id:guid}/render", (Guid id, VideoRenderSettings input, JobStore jobs, ILoggerFactory loggers) =>
         {
             if (!input.IsValid)
@@ -198,7 +204,7 @@ public static class FoundationEndpoints
     }
 
     private static async Task<IResult> CreateAsync(HttpRequest request, JobStore jobs, JobStorage storage,
-        IOptions<LocalOptions> settings, ILoggerFactory loggers, CancellationToken token)
+        IOptions<LocalOptions> settings, ILoggerFactory loggers, CancellationToken token, bool manual = false)
     {
         var logger = loggers.CreateLogger("JobUpload");
         if (request.ContentLength > settings.Value.MaxUploadBytes + 1024 * 1024)
@@ -231,12 +237,13 @@ public static class FoundationEndpoints
             var whisper = form["whisperModel"].ToString();
             if (ollama.Length == 0) ollama = options.OllamaModel;
             if (whisper.Length == 0) whisper = options.DefaultWhisperModel;
-            if (!InputValidation.IsModelName(ollama) || !options.WhisperModels.ContainsKey(whisper))
+            if (!manual && (!InputValidation.IsModelName(ollama) || !options.WhisperModels.ContainsKey(whisper)))
                 throw new ArgumentException("Select a configured Whisper model and a valid local Ollama model name (no cloud models).");
             string? normalizedUrl = url.Length > 0 ? InputValidation.NormalizeYouTubeUrl(url) : null;
             var file = form.Files.SingleOrDefault();
             var extension = file is null ? null : InputValidation.ValidateFileName(file.FileName, file.Length, options.MaxUploadBytes);
-            job = jobs.Create(file is null ? "YouTube video" : "Uploaded video", normalizedUrl, ollama, whisper, clipSettings);
+            job = jobs.Create(file is null ? "YouTube video" : "Uploaded video", normalizedUrl,
+                manual ? "" : ollama, manual ? "" : whisper, clipSettings, manual);
             if (job is null) return Results.Problem("Job capacity reached. Wait for retained jobs to expire.", statusCode: 429);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, job.Cancellation.Token);
             if (file is not null) job.SourcePath = await storage.SaveAsync(job.Id, file, extension!, linked.Token);

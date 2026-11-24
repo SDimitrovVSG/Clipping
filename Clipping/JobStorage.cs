@@ -19,7 +19,7 @@ public sealed class JobStorage
     }
     public async Task SaveJsonAsync<T>(Guid id, string fileName, T value, CancellationToken token)
     {
-        if (fileName is not ("candidates.json" or "renders.json")) throw new ArgumentException("Unsupported job artifact.", nameof(fileName));
+        if (fileName is not ("candidates.json" or "renders.json" or "manual.json")) throw new ArgumentException("Unsupported job artifact.", nameof(fileName));
         var target = Path.Combine(DirectoryFor(id), fileName);
         var temporary = target + ".tmp";
         try
@@ -32,13 +32,13 @@ public sealed class JobStorage
         }
         finally { File.Delete(temporary); }
     }
-    private string? SavedSource(Guid id)
+    private string? SavedSource(Guid id, bool manual = false)
     {
         var directory = Path.Combine(root, id.ToString("N"));
         if (!Directory.Exists(directory) || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return null;
         var sources = new[] { ".mp4", ".mov", ".mkv", ".webm", ".avi" }
             .Select(extension => Path.Combine(directory, "source" + extension)).Where(File.Exists).ToArray();
-        var transcript = Path.Combine(directory, "transcript.json");
+        var transcript = Path.Combine(directory, manual ? "manual.json" : "transcript.json");
         if (sources.Length != 1 || !File.Exists(transcript)
             || File.GetAttributes(sources[0]).HasFlag(FileAttributes.ReparsePoint) || File.GetAttributes(transcript).HasFlag(FileAttributes.ReparsePoint)) return null;
         return sources[0];
@@ -86,6 +86,42 @@ public sealed class JobStorage
         return target;
     }
     public async Task<VideoRenderResult> ReadSavedRenderAsync(Guid id, ClipSelectionResult selection, CancellationToken token)
+        => await ReadRenderAsync(id, selection.Candidates.Select(VideoClipRange.FromCandidate).ToArray(), token);
+
+    public async Task<VideoRenderResult> ReadManualRenderAsync(Guid id, ManualClipPlan plan, CancellationToken token)
+    {
+        if (plan.Clips.Count == 0) throw new ProcessingException("This manual video has no saved rendered ranges. Restore the source instead.");
+        var render = await ReadRenderAsync(id, VideoClipRange.FromManual(plan), token);
+        if (render.Settings.Captions?.Enabled == true || render.Settings.Strategy is not (CropStrategy.Center or CropStrategy.Fit))
+            throw new ProcessingException("Saved manual framing is invalid. Restore the source and render again.");
+        return render;
+    }
+
+    public IReadOnlyList<SavedTranscript> ListManual()
+    {
+        var result = new List<SavedTranscript>();
+        foreach (var directory in Directory.EnumerateDirectories(root).Take(1000))
+        {
+            if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out var id) || SavedSource(id, true) is null) continue;
+            var info = new FileInfo(Path.Combine(directory, "manual.json"));
+            if (info.Length is > 0 and <= 65536) result.Add(new(id, info.LastWriteTimeUtc, info.Length));
+        }
+        return result.OrderByDescending(s => s.SavedAt).ToArray();
+    }
+
+    public async Task<(ManualClipPlan Plan, string SourcePath)?> ReadManualAsync(Guid id, int maxDuration, CancellationToken token)
+    {
+        var source = SavedSource(id, true);
+        if (source is null) return null;
+        await using var input = new FileStream(Path.Combine(root, id.ToString("N"), "manual.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (input.Length is <= 0 or > 65536) throw new ProcessingException("Saved manual ranges exceed supported limits.");
+        var plan = await JsonSerializer.DeserializeAsync<ManualClipPlan>(input, new JsonSerializerOptions(JsonSerializerDefaults.Web), token)
+            ?? throw new ProcessingException("Saved manual ranges are empty.");
+        plan.Validate(maxDuration);
+        return (plan, source);
+    }
+
+    private async Task<VideoRenderResult> ReadRenderAsync(Guid id, IReadOnlyList<VideoClipRange> ranges, CancellationToken token)
     {
         var target = Path.Combine(root, id.ToString("N"), "renders.json");
         if (!File.Exists(target) || File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))
@@ -96,13 +132,13 @@ public sealed class JobStorage
             { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }, token)
             ?? throw new ProcessingException("Saved render manifest is empty.");
         if (result.GenerationId == Guid.Empty || result.Settings is null || !result.Settings.IsValid || result.Clips is null
-            || result.Clips.Count != selection.Candidates.Count || result.Clips.Select(c => c?.Id).Distinct().Count() != result.Clips.Count
+            || result.Clips.Count != ranges.Count || result.Clips.Select(c => c?.Id).Distinct().Count() != result.Clips.Count
             || result.Warnings?.Count > 1000 || result.Warnings?.Any(w => w is null || w.Length > 1000) == true)
             throw new ProcessingException("Saved render metadata is invalid. Restore suggestions and render again.");
         for (var index = 0; index < result.Clips.Count; index++)
         {
             var clip = result.Clips[index];
-            var candidate = selection.Candidates[index];
+            var candidate = ranges[index];
             if (clip is null || clip.Id != candidate.Id || clip.StartSeconds != candidate.StartSeconds || clip.EndSeconds != candidate.EndSeconds
                 || clip.DurationSeconds != candidate.DurationSeconds || clip.Title != candidate.Title || clip.EngagementScore != candidate.EngagementScore
                 || clip.Bytes <= 0)

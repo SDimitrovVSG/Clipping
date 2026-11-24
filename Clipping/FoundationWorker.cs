@@ -47,6 +47,15 @@ public sealed class FoundationWorker(JobStore jobs, JobStorage storage, Dependen
                     throw new IOException("Stored input is missing.");
                 linked.Token.ThrowIfCancellationRequested();
                 if (job.SourcePath is null) throw new ProcessingException("The source video is missing.");
+                if (job.IsManual)
+                {
+                    var manualDuration = await video.ProbeAsync(job.SourcePath, linked.Token);
+                    var plan = new ManualClipPlan(manualDuration, []);
+                    await storage.SaveJsonAsync(job.Id, "manual.json", plan, linked.Token);
+                    linked.Token.ThrowIfCancellationRequested();
+                    job.CompleteManual(plan);
+                    continue;
+                }
                 if (!job.Transition(JobStatus.ExtractingAudio, 20, "Inspecting video and extracting 16 kHz mono audio")) continue;
                 var duration = await video.ProbeAsync(job.SourcePath, linked.Token);
                 var audio = await video.ExtractAudioAsync(job.SourcePath, work, duration, linked.Token);
@@ -88,7 +97,8 @@ public sealed class FoundationWorker(JobStore jobs, JobStorage storage, Dependen
             {
                 try
                 {
-                    if (job.Snapshot().Status is JobStatus.Failed || job.Snapshot().Status == JobStatus.Cancelled && job.Snapshot().SegmentCount == 0) storage.Delete(job.Id);
+                    if (job.Snapshot().Status is JobStatus.Failed || job.Snapshot().Status == JobStatus.Cancelled
+                        && (job.IsManual ? job.GetManualPlan() is null : job.Snapshot().SegmentCount == 0)) storage.Delete(job.Id);
                     else storage.DeleteWork(job.Id);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -115,13 +125,23 @@ public sealed class FoundationWorker(JobStore jobs, JobStorage storage, Dependen
     {
         if (!job.BeginRender()) return;
         var snapshot = job.Snapshot();
-        var selection = job.GetSelection() ?? throw new ProcessingException("Suggestions are missing for rendering.");
-        ClipCandidateParser.ValidateSaved(selection, job.GetTranscript() ?? throw new ProcessingException("Transcript is missing."));
         var source = job.SourcePath ?? throw new ProcessingException("Source video is missing.");
         var staging = Path.Combine(storage.DirectoryFor(job.Id), "work", "render");
         Directory.CreateDirectory(staging);
-        var result = await generation.RenderAsync(source, staging, selection,
-            snapshot.RenderSettings ?? throw new ProcessingException("Crop settings are missing."), job.ReportRender, token, job.GetTranscript());
+        var settings = snapshot.RenderSettings ?? throw new ProcessingException("Framing settings are missing.");
+        VideoRenderResult result;
+        if (job.IsManual)
+        {
+            var plan = job.GetManualPlan() ?? throw new ProcessingException("Manual ranges are missing.");
+            await storage.SaveJsonAsync(job.Id, "manual.json", plan, token);
+            result = await generation.RenderManualAsync(source, staging, plan, settings, job.ReportRender, token);
+        }
+        else
+        {
+            var selection = job.GetSelection() ?? throw new ProcessingException("Suggestions are missing for rendering.");
+            ClipCandidateParser.ValidateSaved(selection, job.GetTranscript() ?? throw new ProcessingException("Transcript is missing."));
+            result = await generation.RenderAsync(source, staging, selection, settings, job.ReportRender, token, job.GetTranscript());
+        }
         token.ThrowIfCancellationRequested();
         var published = storage.PublishRender(job.Id, staging, result.GenerationId);
         var persisted = false;

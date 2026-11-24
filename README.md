@@ -97,6 +97,63 @@ The application binds to loopback and rejects non-local hosts/clients and cross-
 Do not expose it through a tunnel, reverse proxy, or public interface. Only upload videos
 you own or are authorized to use; no cookies, authentication bypass, or DRM bypass is supported.
 
+## Manual clips (no transcription or AI)
+
+Open **Manual clips (no AI)** in the page navigation, or visit
+**http://localhost:5010/manual.html**. The original AI workflow remains on the
+AI clips page; each page lists only its own job type.
+
+1. Upload a local video or enter one authorized public/unlisted YouTube URL and
+   confirm permission. Click **Prepare video**. Existing file-size/duration limits,
+   source validation and YouTube network restrictions still apply. The source must
+   have video and audio tracks. YouTube downloads still require yt-dlp and Deno.
+2. After video inspection, choose **1-10 clips** and enter each start/end time.
+   Supported forms are seconds (`45.5`), `M:SS` (`0:45`) and `H:MM:SS`
+   (`1:02:30`), with optional decimal seconds. `2: 50` is also accepted.
+   Each range must be **1-180 seconds**, with start before end and end no later
+   than the source duration. Ranges can overlap and keep the order entered.
+3. Choose **Fill 9:16** (center crop) or **Fit full video - black bars** for the
+   entire batch, then click **Render these clips**. Fit preserves the complete
+   picture in a 1080x1920 frame; landscape footage has black bars above/below.
+4. Preview/download MP4s individually or download the current batch as ZIP.
+   Expand the clip controls to adjust times or framing and render a new batch.
+
+Only FFmpeg/ffprobe are needed for local manual clips. No audio extraction,
+Whisper transcription, Ollama inference, invented transcript or AI score is used.
+Original audio is included in the output (AAC); transcript captions are not offered.
+Source preparation pauses at 70% for your input; MP4s are ready at 90%.
+
+The private job folder stores `manual.json` (source duration and explicit ranges),
+the source video, `renders.json` and generation-specific MP4s. **Saved manual
+videos** can restore source/ranges or verified MP4s after an app restart, independently
+of saved AI transcripts. A render failure retains source/ranges for retry. A newer
+range plan that no longer matches an older render manifest cannot restore that batch
+as current; restore the source and render again. Previous batches remain on disk
+until normal job retention cleanup. Cancelling an unfinished manual preparation
+deletes that incomplete job. These files remain excluded from Git.
+
+Manual endpoints use the existing bounded queue, loopback/origin protection,
+restoration limiter, verified MP4 streaming and cancellable ZIP exports:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/manual-jobs` | Same authorized multipart source input as the AI page; no model fields needed |
+| `GET /api/manual-jobs/{id}/ranges` | Prepared source duration and saved explicit ranges |
+| `POST /api/manual-jobs/{id}/render` | `{ "clips": [{ "start": "0:45", "end": "1:25" }], "settings": { "strategy": "Fit" } }` |
+| `GET /api/saved-manual` | List saved manual jobs |
+| `POST /api/saved-manual/{id}/restore` | `{ "restoreVideos": false }` for editing, or `true` for verified MP4s |
+| `GET /api/manual-system/status` | Manual tool/size/duration readiness, without checking AI models |
+
+Existing `/api/jobs/{id}` status/cancel/clips/download-all routes work for manual
+jobs too. Their snapshots include `isManual: true`; AI-only operations require an
+actual transcript and cannot analyze a manual job.
+
+Verified with 221 passing NUnit tests and 23 real Chrome/API/FFmpeg acceptance
+checks, including exact ranges, both framing modes, preview playback, ZIP downloads,
+restart restoration and cancellation recovery. Acceptance runs used an unavailable
+Ollama address and missing Whisper executable to confirm manual processing does not
+depend on either. Test sources/storage were isolated from user media.
+
 ## Local dependencies
 
 Portable dependencies were explicitly downloaded during Phase 2 development and remain
