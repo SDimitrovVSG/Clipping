@@ -112,6 +112,14 @@ public class OllamaContractTests
         Assert.That(offered[2].GetInt32(), Is.EqualTo(expected.EndSegment));
         Assert.That(offered[3].GetDouble(), Is.EqualTo(expected.DurationSeconds));
         Assert.That(prompt.RootElement.GetProperty("segments").GetArrayLength(), Is.EqualTo(TestData.Transcript.Segments.Count));
+        Assert.That(prompt.RootElement.GetProperty("segmentColumns").EnumerateArray().Select(c => c.GetString()), Is.EqualTo(new[] { "index", "text" }));
+        for (var index = 0; index < TestData.Transcript.Segments.Count; index++)
+        {
+            var row = prompt.RootElement.GetProperty("segments")[index];
+            Assert.That(row.GetArrayLength(), Is.EqualTo(2));
+            Assert.That(row[0].GetInt32(), Is.EqualTo(index));
+            Assert.That(row[1].GetString(), Is.EqualTo(TestData.Transcript.Segments[index].Text));
+        }
         Assert.That(result.Candidates.Single().OpeningHook, Is.EqualTo("This is sentence 0."));
         Assert.That(() => ClipCandidateParser.ValidateSaved(result, TestData.Transcript), Throws.Nothing);
     }
@@ -152,8 +160,49 @@ public class OllamaContractTests
         {
             var last = previous.GetProperty("segments").EnumerateArray().Last();
             var first = next.GetProperty("segments")[0];
-            Assert.That(last[2].GetDouble() - first[1].GetDouble(), Is.GreaterThanOrEqualTo(44.7));
+            Assert.That(transcript.Segments[last[0].GetInt32()].EndSeconds - transcript.Segments[first[0].GetInt32()].StartSeconds,
+                Is.GreaterThanOrEqualTo(44.7));
         }
+        Assert.That(() => ClipCandidateParser.ValidateSaved(result, transcript), Throws.Nothing);
+    }
+
+    [Test]
+    public async Task TwoMinuteTranscriptWith120SecondMaximumFitsOneCompleteBudgetedPrompt()
+    {
+        var transcript = new Transcript(121.38, "en", "tiny", "word estimates",
+            Enumerable.Range(0, 476).Select(i => new TranscriptSegment(Math.Round(i * 0.255, 3), Math.Round((i + 1) * 0.255, 3),
+                i % 10 == 9 || i == 475 ? "spoken." : "spoken")).ToArray(), []);
+        var settings = new ClipSelectionSettings(1, 15, 120, 100);
+        var requests = 0;
+        using var handler = new Handler(async (request, token) =>
+        {
+            string body;
+            if (request.RequestUri!.AbsolutePath == "/api/tags") body = """{"models":[{"name":"safe"}]}""";
+            else if (request.RequestUri.AbsolutePath == "/api/show") body = "{}";
+            else
+            {
+                requests++;
+                var chat = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(token));
+                var text = chat.GetProperty("messages")[1].GetProperty("content").GetString()!;
+                using var prompt = JsonDocument.Parse(text);
+                Assert.That(text.Length + chat.GetProperty("format").GetRawText().Length + 1000, Is.LessThanOrEqualTo(16000));
+                var segments = prompt.RootElement.GetProperty("segments");
+                Assert.That(segments.GetArrayLength(), Is.EqualTo(476));
+                Assert.That(segments[0][0].GetInt32(), Is.Zero);
+                Assert.That(segments[475][0].GetInt32(), Is.EqualTo(475));
+                var proposal = new { rangeId = prompt.RootElement.GetProperty("eligibleRanges")[0][0].GetInt32(),
+                    title = "Spoken explanation", description = "Source speech", reason = "Complete statement", engagementScore = 8 };
+                body = JsonSerializer.Serialize(new { done = true, done_reason = "stop", prompt_eval_count = 6000,
+                    message = new { content = JsonSerializer.Serialize(new { clips = new[] { proposal } }) } });
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        });
+        var service = new OllamaClipSelectionService(Create(handler), Options.Create(new LocalOptions()), NullLogger<OllamaClipSelectionService>.Instance);
+        var result = await service.SelectAsync(new(transcript, "safe", settings, (_, _) => { }), CancellationToken.None);
+        Assert.That(requests, Is.EqualTo(1));
+        var clip = result.Candidates.Single();
+        Assert.That(clip.StartSeconds, Is.EqualTo(transcript.Segments[clip.StartSegment].StartSeconds));
+        Assert.That(clip.EndSeconds, Is.EqualTo(transcript.Segments[clip.EndSegment].EndSeconds));
         Assert.That(() => ClipCandidateParser.ValidateSaved(result, transcript), Throws.Nothing);
     }
 

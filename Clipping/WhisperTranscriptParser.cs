@@ -4,6 +4,7 @@ namespace Clipping;
 
 public sealed record TranscriptChunk(string Language, IReadOnlyList<TranscriptSegment> Segments);
 public sealed record AudioChunk(int Index, double CoreStart, double CoreEnd, double AudioStart, double AudioEnd);
+public sealed class WhisperTimestampException(string message) : ProcessingException(message);
 
 public static class WhisperTranscriptParser
 {
@@ -30,9 +31,11 @@ public static class WhisperTranscriptParser
             if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() > 100000)
                 throw new ProcessingException("Whisper returned an invalid transcription list.");
             var segments = new List<TranscriptSegment>();
+            var itemIndex = -1;
             double previous = -1;
             foreach (var item in items.EnumerateArray())
             {
+                itemIndex++;
                 var text = item.GetProperty("text").GetString()?.Trim();
                 if (string.IsNullOrEmpty(text)) continue;
                 if (text.Length > 10000) throw new ProcessingException("Whisper returned an oversized transcript segment.");
@@ -40,7 +43,7 @@ public static class WhisperTranscriptParser
                 var from = offsets.GetProperty("from").GetDouble() / 1000;
                 var to = offsets.GetProperty("to").GetDouble() / 1000;
                 if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to < from)
-                    throw new ProcessingException("Whisper returned invalid segment timestamps.");
+                    throw TimingError("invalid segment interval", from, to);
                 if (item.TryGetProperty("tokens", out var tokens))
                 {
                     var spoken = tokens.EnumerateArray().Where(t => t.TryGetProperty("text", out var tokenText)
@@ -51,16 +54,22 @@ public static class WhisperTranscriptParser
                         // Punctuation/timestamp tokens can extend beyond the final audio sample.
                         var starts = spoken.Select(t => t.GetProperty("offsets").GetProperty("from").GetDouble() / 1000).ToArray();
                         var ends = spoken.Select(t => t.GetProperty("offsets").GetProperty("to").GetDouble() / 1000).ToArray();
-                        if (starts.Zip(ends).Any(t => !double.IsFinite(t.First) || !double.IsFinite(t.Second)
-                            || t.First < from || t.Second < t.First || t.Second > to))
-                            throw new ProcessingException("Whisper returned invalid word-token timestamps.");
+                        foreach (var (tokenStart, tokenEnd) in starts.Zip(ends))
+                        {
+                            if (!double.IsFinite(tokenStart) || !double.IsFinite(tokenEnd)
+                                || tokenStart < from || tokenEnd < tokenStart || tokenEnd > to)
+                                throw TimingError(FormattableString.Invariant($"invalid word-token interval within segment {from:0.###}-{to:0.###}s"), tokenStart, tokenEnd);
+                        }
                         from = starts.Min();
                         to = ends.Max();
                     }
                 }
-                if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to < from || from < previous
-                    || to > chunk.AudioEnd - chunk.AudioStart + 0.1)
-                    throw new ProcessingException("Whisper returned invalid or unordered timestamps.");
+                if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to < from)
+                    throw TimingError("invalid spoken interval", from, to);
+                if (from < previous)
+                    throw TimingError(FormattableString.Invariant($"start precedes previous start {previous:0.###}s"), from, to);
+                if (to > chunk.AudioEnd - chunk.AudioStart + 0.1)
+                    throw TimingError("end exceeds audio duration (100 ms rounding allowance)", from, to);
                 previous = from;
                 // Whisper can round to the next 10 ms at the end of an audio chunk.
                 var start = Math.Min(chunk.AudioEnd, chunk.AudioStart + from);
@@ -68,6 +77,9 @@ public static class WhisperTranscriptParser
                 segments.Add(new(start, end, text));
             }
             return new(language, segments);
+
+            WhisperTimestampException TimingError(string reason, double start, double end) => new(FormattableString.Invariant(
+                $"Whisper timestamp validation failed in chunk {chunk.Index + 1}, segment {itemIndex + 1}: {reason}; interval {start:0.###}-{end:0.###}s, chunk duration {chunk.AudioEnd - chunk.AudioStart:0.###}s. No timing was changed. Keep the original input and report this detailed error."));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

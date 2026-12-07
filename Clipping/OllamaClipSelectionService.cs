@@ -96,8 +96,8 @@ public sealed class OllamaClipSelectionService(OllamaClient ollama, IOptions<Loc
             settings = request.Settings,
             rangeColumns = new[] { "rangeId", "startSegment", "endSegment", "durationSeconds" },
             eligibleRanges = ranges.Select(range => new object[] { range.RangeId, range.StartSegment, range.EndSegment, range.DurationSeconds }),
-            segmentColumns = new[] { "index", "startSeconds", "endSeconds", "text" },
-            segments = window.Segments
+            segmentColumns = new[] { "index", "text" },
+            segments = window.Segments.EnumerateArray().Select(segment => new object[] { segment[0].GetInt32(), segment[3].GetString()! })
         });
 
     public static string ReadContent(JsonElement response)

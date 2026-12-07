@@ -33,6 +33,7 @@
           <div><label for="clip-min">Minimum duration (seconds)</label><input id="clip-min" type="number" min="5" max="180" step="1" required></div>
           <div><label for="clip-max">Maximum duration (seconds)</label><input id="clip-max" type="number" min="5" max="180" step="1" required></div>
         </div>
+        <p class="muted">AI durations are limits and preferences, not exact lengths. To keep the whole video or choose exact start/end times, use <a href="manual.html">Manual clips (no AI)</a>.</p>
         <label class="check"><input id="authorized" type="checkbox" required> I own this video or have permission to download and use it.</label>
         <button id="submit-job" type="submit" disabled>Analyze video</button>
         <p class="muted">New videos are transcribed and analyzed automatically. Missing/failed Ollama analysis keeps the transcript so you can retry. Review suggestions and choose crop settings before explicitly rendering.</p>

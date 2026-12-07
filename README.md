@@ -93,9 +93,46 @@ AI analysis windows budget the complete prompt (transcript, compact eligible ran
 schema and instruction/retry headroom), not just transcript text. Long transcripts
 are split with the same required temporal overlap; no segments are silently dropped.
 The model token-budget check still rejects potentially truncated analysis.
+Model prompts carry each segment's original index and speech, without repeating
+word-level timestamps that the model does not need to choose a range. Eligible ranges
+still include their duration and inclusive segment indices; C# retains every exact
+source timestamp for validation, quotes and rendering. This lets dense two-minute
+transcripts fit a complete prompt with a 120-second maximum instead of requiring
+an impossible overlapping split. Truly undersized budgets still fail explicitly.
+AI minimum/maximum durations are bounds and preferred duration is a preference,
+not an exact cut. Use **Manual clips** for an exact range such as `0:00` to `2:00`.
 The application binds to loopback and rejects non-local hosts/clients and cross-origin requests.
 Do not expose it through a tunnel, reverse proxy, or public interface. Only upload videos
 you own or are authorized to use; no cookies, authentication bypass, or DRM bypass is supported.
+
+### Whisper timestamp errors
+
+Whisper timestamp failures report the chunk/segment number, offending local interval,
+audio duration and specific validation reason, without logging transcript speech.
+Out-of-order speech is rejected rather than sorted, and in-audio speech is not
+silently discarded or assigned invented timings. On a validation failure, only the
+affected chunk is re-transcribed once in overlapping audio windows of at most 30
+seconds, with fresh
+text context (`--max-context 0`) and segment timestamp decoding disabled
+(`--no-timestamps`). Word-token timestamps are still requested through
+`--output-json-full --max-len 1 --split-on-word`. In whisper.cpp 1.7.6, a residual
+decoding pass can otherwise spread the last real words over padded audio beyond
+the physical window. Disabling segment timestamp decoding in short-window recovery
+avoids that pass while retaining audio-derived word timing. These remain estimates,
+not guaranteed frame-accurate forced alignment.
+
+Both normal and recovery output pass the same strict finite, ordered, in-audio
+timestamp checks, with only the original 100 ms end-rounding allowance. No 250 ms
+special case or out-of-audio suffix dropping is used. Recovery uses the same overlap
+stitching as normal transcription and records a synchronization-review warning in
+the saved transcript. Review recovered chunk boundaries before publishing captions.
+Progress resumes when that original chunk finishes;
+the extra Whisper runs can take longer. Cancellation still stops recovery.
+If any short-window retry also has invalid timing, the job fails explicitly without
+further retries. Keep the original input and share the detailed error; failed
+pre-transcript jobs and temporary Whisper JSON are cleaned up. Invalid JSON, missing
+tools and other non-timestamp failures are not retried. For exact cuts without speech
+analysis, use the manual workflow below.
 
 ## Manual clips (no transcription or AI)
 
